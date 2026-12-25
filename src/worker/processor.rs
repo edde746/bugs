@@ -7,7 +7,7 @@ use crate::db::checkpoint::CheckpointManager;
 use crate::sentry_protocol::envelope::{Envelope, EnvelopeItem};
 use crate::sentry_protocol::types::SentryEvent;
 use crate::util::log::truncate;
-use crate::util::time::{hour_bucket, now_iso};
+use crate::util::time::{hour_bucket, now_iso, parse_timestamp, parse_timestamp_seconds};
 use crate::worker::{
     alerts, dart_symbol_map, fingerprint, indexer, native_symbolication, normalizer, symbolication,
 };
@@ -454,21 +454,27 @@ async fn process_inner(
                 .unwrap_or("")
                 .to_string();
 
-            // Calculate duration from start_timestamp and timestamp (both in seconds as f64).
-            // Clamp to zero: clock skew or a missing timestamp (unwrap_or(0.0)) can make
-            // end_ts < start_ts, which poisons MIN/SUM aggregates and percentile sorts.
-            let start_ts = txn
-                .get("start_timestamp")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            let end_ts = txn.get("timestamp").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let duration_ms = (end_ts - start_ts).max(0.0) * 1000.0;
+            // Calculate duration from start_timestamp and timestamp, accepting either
+            // numeric Unix timestamps or RFC 3339 strings (the Rust Sentry SDK sends
+            // an RFC 3339 `timestamp` with a numeric `start_timestamp`).
+            // Clamp to zero: clock skew can make end_ts < start_ts, which poisons
+            // MIN/SUM aggregates and percentile sorts. Missing timestamps yield 0.
+            let start_ts = txn.get("start_timestamp").and_then(parse_timestamp_seconds);
+            let end_ts = txn.get("timestamp").and_then(parse_timestamp_seconds);
+            let duration_ms = match (start_ts, end_ts) {
+                (Some(start), Some(end)) => (end - start).max(0.0) * 1000.0,
+                _ => 0.0,
+            };
 
             let timestamp_str = txn
                 .get("timestamp")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
+                .and_then(parse_timestamp)
+                .unwrap_or_else(|| {
+                    txn.get("timestamp")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                });
 
             let trace_id = txn
                 .get("contexts")
