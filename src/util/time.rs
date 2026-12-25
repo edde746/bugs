@@ -23,6 +23,22 @@ pub fn parse_timestamp(ts: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Parse a timestamp value as Unix epoch seconds, accepting numeric values,
+/// numeric strings, and RFC 3339 strings (the Rust Sentry SDK serializes
+/// `timestamp` as RFC 3339 while `start_timestamp` is numeric).
+pub fn parse_timestamp_seconds(ts: &serde_json::Value) -> Option<f64> {
+    match ts {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(s) {
+                return Some(dt.timestamp() as f64 + dt.timestamp_subsec_nanos() as f64 / 1e9);
+            }
+            s.parse::<f64>().ok()
+        }
+        _ => None,
+    }
+}
+
 fn timestamp_from_float(f: f64) -> Option<String> {
     let dt = DateTime::from_timestamp(f as i64, ((f.fract()) * 1_000_000_000.0) as u32)?;
     Some(dt.format("%Y-%m-%dT%H:%M:%SZ").to_string())
@@ -83,6 +99,25 @@ mod tests {
         assert_eq!(parse_timestamp(&json!("not a date")), None);
         assert_eq!(parse_timestamp(&json!(null)), None);
         assert_eq!(parse_timestamp(&json!(true)), None);
+    }
+
+    #[test]
+    fn test_timestamp_seconds_numeric_and_rfc3339() {
+        let numeric = json!(1797511346.937);
+        let rfc = json!("2026-12-17T12:42:26.937Z");
+        let a = parse_timestamp_seconds(&numeric).unwrap();
+        let b = parse_timestamp_seconds(&rfc).unwrap();
+        assert!((a - b).abs() < 1e-6);
+        assert!((a - 1797511346.937).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_timestamp_seconds_zero_and_missing() {
+        assert_eq!(parse_timestamp_seconds(&json!(0)), Some(0.0));
+        assert_eq!(parse_timestamp_seconds(&json!("0")), Some(0.0));
+        assert_eq!(parse_timestamp_seconds(&json!(null)), None);
+        assert_eq!(parse_timestamp_seconds(&json!("")), None);
+        assert_eq!(parse_timestamp_seconds(&json!("not a date")), None);
     }
 
     #[test]

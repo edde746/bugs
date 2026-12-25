@@ -589,15 +589,11 @@ fn heuristic_in_app(image: &DebugImage) -> bool {
     let Some(cf) = image.code_file.as_deref() else {
         return true;
     };
-    if image.image_type.as_deref() == Some("macho")
+    !(image.image_type.as_deref() == Some("macho")
         && (cf.starts_with("/System/")
             || cf.starts_with("/usr/lib/")
             || cf.contains("/System/Library/")
-            || cf.contains(".framework/"))
-    {
-        return false;
-    }
-    true
+            || cf.contains(".framework/")))
 }
 
 fn get_mmap(file_path: &str) -> Option<Arc<Mmap>> {
