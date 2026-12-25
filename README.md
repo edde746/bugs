@@ -3,6 +3,8 @@
 A lightweight, self-hosted error tracking system compatible with Sentry SDKs.
 
 > **Fork notice:** This is a fork of [edde746/bugs](https://github.com/edde746/bugs), originally authored by [edde746](https://github.com/edde746). The original project and this fork are licensed under the [GNU General Public License v3.0](LICENSE).
+>
+> Fork container image: [`gunlinuxloki/bugs`](https://hub.docker.com/r/gunlinuxloki/bugs) on Docker Hub (built by CI from this fork).
 
 Bugs receives, processes, and visualizes application errors with source map support, release management, and alerting — all backed by SQLite in a single binary.
 
@@ -40,8 +42,8 @@ Resource usage of Docker images, measured idle after startup.
 ### Docker
 
 ```bash
-# Using the pre-built image from GitHub Container Registry
-docker run -p 9000:9000 -v bugs-data:/data ghcr.io/edde746/bugs:latest
+# Using the pre-built image from Docker Hub
+docker run -p 9000:9000 -v bugs-data:/data gunlinuxloki/bugs:latest
 
 # Or build from source
 docker build -t bugs .
@@ -218,7 +220,7 @@ cd frontend && bun run dev
 ```yaml
 services:
   bugs:
-    image: ghcr.io/edde746/bugs:latest
+    image: gunlinuxloki/bugs:latest
     restart: unless-stopped
     ports:
       - "9000:9000"
