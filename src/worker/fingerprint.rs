@@ -196,16 +196,9 @@ pub fn compute_fingerprint(event: &SentryEvent) -> String {
     }
 
     // 4. Message-based
-    if let Some(msg) = event.message.as_deref() {
+    if let Some(msg) = event.display_message() {
         let logger = event.logger.as_deref().unwrap_or("");
-        return fingerprint_hash(&[msg, logger]);
-    }
-
-    if let Some(le) = &event.logentry
-        && let Some(msg) = le.message.as_deref()
-    {
-        let logger = event.logger.as_deref().unwrap_or("");
-        return fingerprint_hash(&[msg, logger]);
+        return fingerprint_hash(&[msg.as_str(), logger]);
     }
 
     // 5. Fallback: hash of level + platform
@@ -231,13 +224,7 @@ pub fn derive_title(event: &SentryEvent) -> String {
         return format!("{t}: {v}");
     }
 
-    if let Some(msg) = event.message.as_deref() {
-        return msg.chars().take(200).collect();
-    }
-
-    if let Some(le) = &event.logentry
-        && let Some(msg) = le.message.as_deref()
-    {
+    if let Some(msg) = event.display_message() {
         return msg.chars().take(200).collect();
     }
 
@@ -261,7 +248,20 @@ pub fn derive_culprit(event: &SentryEvent) -> Option<String> {
             }
         }
     }
-    event.transaction.clone()
+    // Logging-only events pick up a stray transaction name from auto-enabled
+    // SDK integrations (e.g. asyncpg); it describes a DB span, not the log.
+    let has_exception = event
+        .exception
+        .as_ref()
+        .is_some_and(|exc| !exc.values.is_empty());
+    if !has_exception && (event.logentry.is_some() || event.message.is_some()) {
+        return None;
+    }
+
+    event
+        .transaction
+        .clone()
+        .filter(|t| !t.trim().is_empty() && t != "<unlabeled transaction>")
 }
 
 #[cfg(test)]
@@ -334,6 +334,76 @@ mod tests {
             ..Default::default()
         };
         assert_ne!(compute_fingerprint(&e1), compute_fingerprint(&e3));
+    }
+
+    fn log_event(template: &str, params: serde_json::Value, formatted: &str) -> SentryEvent {
+        serde_json::from_value(json!({
+            "level": "warning",
+            "transaction": "asyncpg.connect",
+            "logentry": {
+                "message": template,
+                "params": params,
+                "formatted": formatted,
+            },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn test_logentry_uses_formatted_message() {
+        let e = log_event(
+            "%s",
+            json!(["[youtube] Unable to parse initial video data, retrying in 60s"]),
+            "[youtube] Unable to parse initial video data, retrying in 60s",
+        );
+        assert_eq!(
+            derive_title(&e),
+            "[youtube] Unable to parse initial video data, retrying in 60s"
+        );
+    }
+
+    #[test]
+    fn test_logentry_formatted_message_distinguishes_fingerprints() {
+        let e1 = log_event("%s", json!(["first warning"]), "first warning");
+        let e2 = log_event("%s", json!(["second warning"]), "second warning");
+        assert_ne!(compute_fingerprint(&e1), compute_fingerprint(&e2));
+        assert_eq!(
+            compute_fingerprint(&e1),
+            compute_fingerprint(&log_event("%s", json!(["first warning"]), "first warning"))
+        );
+    }
+
+    #[test]
+    fn test_logentry_without_formatted_interpolates_params() {
+        let e: SentryEvent = serde_json::from_value(json!({
+            "logentry": {
+                "message": "could not resolve live video URL, trying %s",
+                "params": ["https://example.test/live"],
+            },
+        }))
+        .unwrap();
+        assert_eq!(
+            derive_title(&e),
+            "could not resolve live video URL, trying https://example.test/live"
+        );
+        assert_ne!(
+            compute_fingerprint(&e),
+            compute_fingerprint(
+                &serde_json::from_value::<SentryEvent>(json!({
+                    "logentry": {
+                        "message": "could not resolve live video URL, trying %s",
+                        "params": ["https://other.test/live"],
+                    },
+                }))
+                .unwrap()
+            )
+        );
+    }
+
+    #[test]
+    fn test_logging_only_event_ignores_integration_transaction_as_culprit() {
+        let e = log_event("%s", json!(["warning"]), "warning");
+        assert_eq!(derive_culprit(&e), None);
     }
 
     #[test]

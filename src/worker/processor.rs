@@ -216,10 +216,7 @@ async fn process_inner(
             .map(|s| s.to_string());
 
         // Extract message
-        let message = event
-            .message
-            .clone()
-            .or_else(|| event.logentry.as_ref().and_then(|le| le.message.clone()));
+        let message = event.display_message();
 
         // Extract exception_values: "Type: value" joined by newlines
         let exception_values = event.exception.as_ref().map(|exc| {

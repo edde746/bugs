@@ -65,8 +65,71 @@ pub struct LogEntry {
     pub message: Option<String>,
     #[serde(default)]
     pub params: Option<serde_json::Value>,
+    #[serde(default)]
+    pub formatted: Option<String>,
     #[serde(flatten)]
     pub other: HashMap<String, serde_json::Value>,
+}
+
+impl LogEntry {
+    /// The log message with params filled in: the SDK's `formatted` text when
+    /// present, otherwise `message` with `params` interpolated into its
+    /// printf-style placeholders.
+    pub fn display_message(&self) -> Option<String> {
+        if let Some(formatted) = self.formatted.as_deref().filter(|s| !s.is_empty()) {
+            return Some(formatted.to_string());
+        }
+        let template = self.message.as_deref()?;
+        match self.params.as_ref().and_then(|p| p.as_array()) {
+            Some(params) if !params.is_empty() => Some(interpolate_params(template, params)),
+            _ => Some(template.to_string()),
+        }
+    }
+}
+
+fn interpolate_params(template: &str, params: &[serde_json::Value]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut chars = template.chars();
+    let mut index = 0;
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('%') => out.push('%'),
+            Some(conv @ ('s' | 'd' | 'i' | 'f' | 'r')) => match params.get(index) {
+                Some(value) => {
+                    index += 1;
+                    match value {
+                        serde_json::Value::String(s) => out.push_str(s),
+                        other => out.push_str(&other.to_string()),
+                    }
+                }
+                None => {
+                    out.push('%');
+                    out.push(conv);
+                }
+            },
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+impl SentryEvent {
+    /// The event's human-readable message, preferring the formatted logentry
+    /// over the legacy `message` field and never returning a raw template.
+    pub fn display_message(&self) -> Option<String> {
+        self.logentry
+            .as_ref()
+            .and_then(LogEntry::display_message)
+            .or_else(|| self.message.clone())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
