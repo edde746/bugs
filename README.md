@@ -2,6 +2,8 @@
 
 A lightweight, self-hosted error tracking system compatible with Sentry SDKs.
 
+> **Fork notice:** This is a fork of [edde746/bugs](https://github.com/edde746/bugs), originally authored by [edde746](https://github.com/edde746). The original project and this fork are licensed under the [GNU General Public License v3.0](LICENSE).
+
 Bugs receives, processes, and visualizes application errors with source map support, release management, and alerting — all backed by SQLite in a single binary.
 
 ## Comparison
